@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TrackBox Status</title>
+<style>
+  :root {
+    --bg: #101214; --card: #1a1d21; --line: #2a2f35; --text: #e8eaed; --dim: #8b929a;
+    --red: #ff4d4d; --green: #3ddc84; --blue: #5aa9ff; --off: #23272c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center; padding: env(safe-area-inset-top) 16px 24px;
+  }
+  main { width: 100%; max-width: 420px; }
+  h1 { font-size: 20px; letter-spacing: .08em; margin: 24px 0 4px; }
+  .sub { color: var(--dim); font-size: 14px; margin: 0 0 20px; }
+  .matrix {
+    display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px;
+    background: #000; border-radius: 14px; padding: 16px; aspect-ratio: 1; width: 100%;
+  }
+  .dot { border-radius: 50%; background: var(--off); transition: background .2s; }
+  .verdict { text-align: center; font-size: 22px; font-weight: 600; margin: 16px 0 4px; }
+  .verdict.severe { color: var(--red); } .verdict.ok { color: var(--green); }
+  .msg { text-align: center; color: var(--dim); font-size: 14px; min-height: 20px; }
+  button {
+    width: 100%; margin: 18px 0; padding: 16px; border: 0; border-radius: 12px;
+    background: var(--blue); color: #001428; font-size: 18px; font-weight: 600;
+  }
+  button:disabled { opacity: .5; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; }
+  .row span:first-child { color: var(--dim); white-space: nowrap; }
+  .row span:last-child { text-align: right; }
+  .note { color: var(--dim); font-size: 12px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TRACKBOX</h1>
+  <p class="sub">Shipping impact recorder — status over Bluetooth</p>
+
+  <div class="matrix" id="matrix"></div>
+  <div class="verdict" id="verdict">Not checked yet</div>
+  <div class="msg" id="msg"></div>
+
+  <button id="check">Check status</button>
+
+  <div class="card">
+    <div class="row"><span>Severe impact</span><span id="f-severe">—</span></div>
+    <div class="row"><span>Motion events</span><span id="f-hits">—</span></div>
+    <div class="row"><span>Last event</span><span id="f-last">—</span></div>
+    <div class="row"><span>Last severe hit</span><span id="f-sev">—</span></div>
+    <div class="row"><span>Session</span><span id="f-session">—</span></div>
+    <div class="row"><span>Checked</span><span id="f-checked">—</span></div>
+  </div>
+
+  <p class="note">
+    TrackBox sleeps and opens Bluetooth for a few seconds every ~10 s, so a check can take up to ~15 s.
+    Times come from the device's own clock (since its power-on, can drift a few %); the clock time shown is
+    estimated from your phone. iPhone: open this page in the Bluefy browser app.
+  </p>
+</main>
+
+<script>
+const SERVICE = "a7e4c2b0-5d1f-4b8e-9c3a-2f6d8e1b0a01";
+const STATUS  = "a7e4c2b0-5d1f-4b8e-9c3a-2f6d8e1b0a02";
+
+// Same icons as the 8x8 matrix in the firmware (one byte per row)
+const ICON_X     = [0x00, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x00];
+const ICON_CHECK = [0x00, 0x01, 0x03, 0x86, 0xCC, 0x78, 0x30, 0x00];
+const ICON_BUSY  = [0x3C, 0x42, 0x91, 0x91, 0x9D, 0x81, 0x42, 0x3C];
+const ICON_BLANK = [0, 0, 0, 0, 0, 0, 0, 0];
+
+const $ = id => document.getElementById(id);
+const dots = [];
+for (let i = 0; i < 64; i++) {
+  const d = document.createElement("div");
+  d.className = "dot";
+  $("matrix").appendChild(d);
+  dots.push(d);
+}
+
+function showIcon(icon, color) {
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++)
+      dots[r * 8 + c].style.background = (icon[r] >> (7 - c)) & 1 ? color : "";
+}
+
+// ms since power-on -> "h:mm:ss"
+function upTime(ms) {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function describe(ev, nowMs) {
+  if (!ev) return "none";
+  const ago = Math.max(0, nowMs - ev.ms);
+  const clock = new Date(Date.now() - ago).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return `${ev.type}, ${ev.peak.toFixed(2)} g<br>${upTime(ev.ms)} after power-on (≈${clock})`;
+}
+
+function render(s) {
+  const severe = !!s.severe;
+  showIcon(severe ? ICON_X : ICON_CHECK, severe ? "var(--red)" : "var(--green)");
+  $("verdict").textContent = severe ? "Severe impact recorded" : "No severe impact";
+  $("verdict").className = "verdict " + (severe ? "severe" : "ok");
+  $("f-severe").textContent = severe ? "YES" : "no";
+  $("f-hits").textContent = s.hits;
+  $("f-last").innerHTML = describe(s.last, s.now);
+  $("f-sev").innerHTML = describe(s.lastSevere, s.now);
+  $("f-session").textContent = s.session;
+  $("f-checked").textContent = new Date().toLocaleTimeString();
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let device = null;
+
+// The box is asleep most of the time, so keep trying until its next Bluetooth window
+async function connectWithRetry(maxMs) {
+  const start = Date.now();
+  while (Date.now() - start < maxMs) {
+    try {
+      const server = await Promise.race([
+        device.gatt.connect(),
+        sleep(6000).then(() => { throw new Error("timeout"); }),
+      ]);
+      if (server.connected) return server;
+    } catch (e) { /* not advertising right now, try again */ }
+    const left = Math.ceil((maxMs - (Date.now() - start)) / 1000);
+    $("msg").textContent = `Waiting for TrackBox to wake up… (${left} s)`;
+    await sleep(500);
+  }
+  throw new Error("TrackBox didn't answer. Is it powered and nearby?");
+}
+
+$("check").onclick = async () => {
+  if (!navigator.bluetooth) {
+    $("msg").textContent = "No Web Bluetooth here. iPhone: use the Bluefy app. Android: use Chrome.";
+    return;
+  }
+  $("check").disabled = true;
+  showIcon(ICON_BUSY, "var(--blue)");
+  try {
+    if (!device) {
+      $("msg").textContent = "Pick TrackBox (it shows up within ~10 s)";
+      device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    }
+    $("msg").textContent = "Connecting…";
+    const server = await connectWithRetry(25000);
+    const service = await server.getPrimaryService(SERVICE);
+    const ch = await service.getCharacteristic(STATUS);
+    const value = await ch.readValue();
+    render(JSON.parse(new TextDecoder().decode(value)));
+    $("msg").textContent = "";
+    server.disconnect();  // lets TrackBox go back to sleep right away
+  } catch (e) {
+    showIcon(ICON_BLANK, "");
+    $("msg").textContent = e.name === "NotFoundError" ? "No device picked." : e.message;
+  }
+  $("check").disabled = false;
+};
+</script>
+</body>
+</html>
