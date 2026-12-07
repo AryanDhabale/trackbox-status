@@ -60,7 +60,7 @@
   </div>
 
   <p class="note">
-    TrackBox sleeps and opens Bluetooth for a few seconds every ~10 s, so a check can take up to ~15 s.
+    TrackBox sleeps and opens Bluetooth for 3 s roughly every 15–20 s, so a check can take up to ~20 s.
     Times come from the device's own clock (since its power-on, can drift a few %); the clock time shown is
     estimated from your phone. iPhone: open this page in the Bluefy browser app.
   </p>
@@ -147,11 +147,11 @@ $("check").onclick = async () => {
   showIcon(ICON_BUSY, "var(--blue)");
   try {
     if (!device) {
-      $("msg").textContent = "Pick TrackBox (it shows up within ~10 s)";
+      $("msg").textContent = "Pick TrackBox (it shows up within ~20 s)";
       device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
     }
     $("msg").textContent = "Connecting…";
-    const server = await connectWithRetry(25000);
+    const server = await connectWithRetry(35000);
     const service = await server.getPrimaryService(SERVICE);
     const ch = await service.getCharacteristic(STATUS);
     const value = await ch.readValue();
